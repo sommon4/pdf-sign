@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PDF Sign</title>
+<meta name="description" content="Sign a PDF in your browser. The file stays on your device.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f4fd1'/%3E%3Cpath d='M7 21c3-6 5-9 6-8s-2 7 0 7 4-6 5-5-1 4 1 4 3-2 6-2' stroke='white' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #eef0f4; --panel: #fff; --ink: #1b1f27; --muted: #5d6573;
+    --accent: #1f4fd1; --accent-ink: #fff; --line: #d5d9e1; --danger: #c62828;
+    --shadow: 0 1px 3px rgba(0,0,0,.12), 0 4px 16px rgba(0,0,0,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+           border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+  button:hover:not(:disabled) { border-color: #aab2c0; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.ghost { border-color: transparent; background: transparent; }
+  header { position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--line);
+           display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; }
+  header h1 { font-size: 17px; margin: 0 8px 0 0; white-space: nowrap; }
+  header .spacer { flex: 1; }
+  #fileName { color: var(--muted); font-size: 13px; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  main { padding: 16px 12px 120px; }
+  #viewer { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  .page { position: relative; width: 100%; max-width: 900px; background: #fff; box-shadow: var(--shadow); }
+  .page canvas { display: block; width: 100%; height: 100%; }
+  .page .layer { position: absolute; inset: 0; }
+  .page .num { position: absolute; right: 6px; bottom: -20px; font-size: 12px; color: var(--muted); }
+  body.placing .page .layer { cursor: crosshair; outline: 2px dashed var(--accent); outline-offset: -2px; }
+
+  .item { position: absolute; touch-action: none; user-select: none; -webkit-user-select: none; cursor: move; }
+  .item img { width: 100%; height: 100%; display: block; pointer-events: none; }
+  .item.selected { outline: 1.5px dashed var(--accent); }
+  .item .del, .item .grip { display: none; position: absolute; width: 28px; height: 28px; border-radius: 50%;
+           padding: 0; min-height: 0; line-height: 26px; text-align: center; font-size: 16px; }
+  .item.selected .del, .item.selected .grip { display: block; }
+  .item .del { top: -14px; right: -14px; background: var(--danger); border-color: var(--danger); color: #fff; }
+  .item .grip { bottom: -14px; right: -14px; background: var(--accent); border-color: var(--accent); color: #fff; cursor: nwse-resize; touch-action: none; }
+
+  #empty { max-width: 560px; margin: 40px auto; text-align: center; background: var(--panel); border: 2px dashed var(--line);
+           border-radius: 14px; padding: 40px 20px; }
+  #empty.drag { border-color: var(--accent); background: #f3f6ff; }
+  #empty h2 { margin: 0 0 8px; font-size: 20px; }
+  #empty p { color: var(--muted); margin: 6px 0 18px; }
+  .note { font-size: 13px; color: var(--muted); }
+
+  #banner { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+            z-index: 30; background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 10px 10px 16px;
+            display: none; align-items: center; gap: 12px; box-shadow: var(--shadow); max-width: calc(100% - 24px); }
+  #banner.show { display: flex; }
+  #banner button { background: transparent; color: #fff; border-color: #fff6; min-height: 34px; padding: 4px 10px; }
+
+  dialog { border: none; border-radius: 14px; padding: 0; width: min(640px, calc(100% - 24px)); box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgba(10,14,22,.45); }
+  .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .dlg-head h2 { font-size: 17px; margin: 0; }
+  .dlg-body { padding: 14px 16px; }
+  .dlg-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+  .tabs button { flex: 1; }
+  .tabs button[aria-selected="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .pane { display: none; } .pane.on { display: block; }
+  #pad { width: 100%; height: 200px; border: 1px solid var(--line); border-radius: 10px; touch-action: none; display: block;
+         background: #fff linear-gradient(to top, transparent 44px, #c9ced8 44px, #c9ced8 45px, transparent 45px); cursor: crosshair; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .swatch { width: 30px; height: 30px; min-height: 0; border-radius: 50%; padding: 0; border: 2px solid transparent; }
+  .swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input[type=text] { font: inherit; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .fonts { display: grid; gap: 8px; margin-top: 10px; }
+  .fonts button { text-align: left; font-size: 30px; min-height: 60px; padding: 4px 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .fonts button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #upPreview { max-width: 100%; max-height: 180px; display: none; margin-top: 10px; background:
+               repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; border: 1px solid var(--line); border-radius: 8px; }
+  label.chk { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  #busy { position: fixed; inset: 0; z-index: 50; background: rgba(255,255,255,.6); display: none; align-items: center; justify-content: center; font-weight: 600; }
+  #busy.show { display: flex; }
+  .hidden { display: none !important; }
+  @media (max-width: 600px) {
+    header h1 { font-size: 15px; } #fileName { display: none; }
+    header button { padding: 6px 9px; font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>✍️ PDF Sign</h1>
+  <button id="btnOpen" class="primary">Open PDF</button>
+  <span id="fileName"></span>
+  <span class="spacer"></span>
+  <button id="btnSign" disabled>Signature</button>
+  <button id="btnText" disabled>Text</button>
+  <button id="btnDate" disabled>Date</button>
+  <button id="btnSave" class="primary" disabled>Download</button>
+  <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden>
+</header>
+
+<main>
+  <section id="empty">
+    <h2>Sign a PDF</h2>
+    <p>Open a PDF, make your signature, tap the page to put it there, then download the signed file.</p>
+    <button class="primary" id="btnOpen2">Choose a PDF</button>
+    <p class="note" style="margin-top:16px">You can also drop a file here.<br>Your file stays on your device. This page sends nothing to a server.</p>
+  </section>
+  <div id="viewer"></div>
+</main>
+
+<div id="banner" role="status"><span id="bannerText">Tap the page to put it there</span><button id="bannerCancel">Cancel</button></div>
+<div id="busy">Working…</div>
+
+<dialog id="sigDlg">
+  <div class="dlg-head"><h2>Your signature</h2><button class="ghost" data-close aria-label="Close">✕</button></div>
+  <div class="dlg-body">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="draw" aria-selected="true">Draw</button>
+      <button role="tab" data-tab="type" aria-selected="false">Type</button>
+      <button role="tab" data-tab="upload" aria-selected="false">Image</button>
+    </div>
+    <div class="pane on" data-pane="draw">
+      <canvas id="pad"></canvas>
+      <div class="row">
+        <span class="note">Colour</span>
+        <button class="swatch" data-color="#111111" style="background:#111" aria-pressed="true" aria-label="Black"></button>
+        <button class="swatch" data-color="#1a3d9a" style="background:#1a3d9a" aria-pressed="false" aria-label="Blue"></button>
+        <span class="spacer" style="flex:1"></span>
+        <button id="padUndo">Undo</button>
+        <button id="padClear">Clear</button>
+      </div>
+    </div>
+    <div class="pane" data-pane="type">
+      <input id="typeName" type="text" placeholder="Type your name" autocomplete="name">
+      <div class="fonts" id="fontList"></div>
+    </div>
+    <div class="pane" data-pane="upload">
+      <input id="upFile" type="file" accept="image/*">
+      <label class="chk" style="margin-top:10px"><input type="checkbox" id="upClean" checked> Remove white background</label>
+      <img id="upPreview" alt="Signature preview">
+    </div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" id="remember" checked> Keep this signature on this device</label>
+  </div>
+  <div class="dlg-foot">
+    <button id="useSaved" class="hidden">Use saved signature</button>
+    <span style="flex:1"></span>
+    <button data-close>Cancel</button>
+    <button id="sigUse" class="primary">Use signature</button>
+  </div>
+</dialog>
+
+<dialog id="textDlg">
+  <div class="dlg-head"><h2>Add text</h2><button class="ghost" data-close aria-label="Close">✕</button></div>
+  <div class="dlg-body"><input id="textVal" type="text" placeholder="For example: your full name"></div>
+  <div class="dlg-foot"><button data-close>Cancel</button><button id="textUse" class="primary">Add</button></div>
+</dialog>
+
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // pdf.js worker. On file:// a real worker cannot load, so pdf.js runs on the main thread.
+  if (location.protocol === 'file:') {
+    const s = document.createElement('script'); s.src = 'lib/pdf.worker.min.js'; document.head.appendChild(s);
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+    del(k) { try { localStorage.removeItem(k); } catch {} },
+  };
+  const SIG_KEY = 'pdfsign.signature.v1';
+
+  const state = {
+    bytes: null, name: 'document.pdf', pdf: null, pages: [],
+    items: [], nextId: 1, pending: null, selected: null,
+  };
+
+  // ---------- open ----------
+  const fileInput = $('#fileInput');
+  $('#btnOpen').onclick = $('#btnOpen2').onclick = () => fileInput.click();
+  fileInput.onchange = () => { if (fileInput.files[0]) openFile(fileInput.files[0]); fileInput.value = ''; };
+
+  const empty = $('#empty');
+  ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); empty.classList.add('drag'); }));
+  ['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); empty.classList.remove('drag'); }));
+  document.addEventListener('drop', e => {
+    const f = [...(e.dataTransfer?.files || [])].find(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+    if (f) openFile(f);
+  });
+
+  async function openFile(file) {
+    if (state.items.length && !confirm('Open a new file? The items you added to this file will go.')) return;
+    busy(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+      // Check now that pdf-lib can write this file, so the user does not sign for nothing.
+      await PDFLib.PDFDocument.load(bytes.slice());
+      if (state.pdf) state.pdf.destroy();
+      Object.assign(state, { bytes, name: file.name || 'document.pdf', pdf, pages: [], items: [], selected: null });
+      cancelPlacing();
+      $('#fileName').textContent = state.name;
+      empty.classList.add('hidden');
+      ['#btnSign', '#btnText', '#btnDate', '#btnSave'].forEach(s => $(s).disabled = false);
+      await buildPages();
+    } catch (err) {
+      console.error(err);
+      const enc = /encrypt/i.test(String(err && err.message));
+      alert(enc ? 'This PDF is password protected or encrypted. Remove the protection, then try again.'
+                : 'This file cannot be opened. Make sure it is a valid PDF.');
+    } finally { busy(false); }
+  }
+
+  // ---------- render ----------
+  const viewer = $('#viewer');
+  let observer;
+  async function buildPages() {
+    viewer.innerHTML = '';
+    if (observer) observer.disconnect();
+    observer = new IntersectionObserver(entries => {
+      entries.forEach(e => { if (e.isIntersecting) renderPage(+e.target.dataset.index); });
+    }, { rootMargin: '600px 0px' });
+    for (let i = 0; i < state.pdf.numPages; i++) {
+      const page = await state.pdf.getPage(i + 1);
+      const vp = page.getViewport({ scale: 1 });
+      const div = document.createElement('div');
+      div.className = 'page'; div.dataset.index = i;
+      div.style.aspectRatio = `${vp.width} / ${vp.height}`;
+      div.innerHTML = `<canvas></canvas><div class="layer"></div><span class="num">${i + 1} / ${state.pdf.numPages}</span>`;
+      viewer.appendChild(div);
+      state.pages[i] = { page, vp, div, layer: $('.layer', div), rendered: false };
+      $('.layer', div).addEventListener('click', e => onPageClick(e, i));
+      observer.observe(div);
+    }
+  }
+  async function renderPage(i) {
+    const p = state.pages[i];
+    if (!p || p.rendered) return;
+    p.rendered = true;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const target = Math.min(p.div.clientWidth * dpr, 2000);
+    const scale = target / p.vp.width;
+    const vp = p.page.getViewport({ scale });
+    const c = $('canvas', p.div);
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    try { await p.page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; }
+    catch (e) { console.error(e); p.rendered = false; }
+  }
+
+  // ---------- placing ----------
+  const banner = $('#banner');
+  function startPlacing(asset, label) {
+    state.pending = asset;
+    $('#bannerText').textContent = label || 'Tap the page to put it there';
+    banner.classList.add('show');
+    document.body.classList.add('placing');
+    select(null);
+  }
+  function cancelPlacing() {
+    state.pending = null;
+    banner.classList.remove('show');
+    document.body.classList.remove('placing');
+  }
+  $('#bannerCancel').onclick = cancelPlacing;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { cancelPlacing(); select(null); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && state.selected && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
+      removeItem(state.selected); e.preventDefault();
+    }
+  });
+
+  function onPageClick(e, pageIndex) {
+    if (e.target !== e.currentTarget) return;
+    if (!state.pending) { select(null); return; }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const fx = (e.clientX - rect.left) / rect.width, fy = (e.clientY - rect.top) / rect.height;
+    const a = state.pending, vp = state.pages[pageIndex].vp;
+    let w = a.widthPt / vp.width;
+    w = Math.min(w, 0.9);
+    const h = w * (vp.width / vp.height) / a.aspect;
+    const item = { id: state.nextId++, page: pageIndex, src: a.src, aspect: a.aspect,
+      w, h, x: clamp(fx - w / 2, 0, 1 - w), y: clamp(fy - h / 2, 0, 1 - h) };
+    state.items.push(item);
+    drawItem(item);
+    select(item);
+    cancelPlacing();
+  }
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  function drawItem(item) {
+    const el = document.createElement('div');
+    el.className = 'item'; item.el = el;
+    el.innerHTML = `<img alt=""><button class="del" title="Remove" aria-label="Remove">×</button><button class="grip" title="Resize" aria-label="Resize">↘</button>`;
+    $('img', el).src = item.src;
+    place(item);
+    state.pages[item.page].layer.appendChild(el);
+
+    $('.del', el).addEventListener('click', e => { e.stopPropagation(); removeItem(item); });
+    $('.del', el).addEventListener('pointerdown', e => e.stopPropagation());
+
+    // move
+    el.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      e.preventDefault(); select(item);
+      const rect = el.parentElement.getBoundingClientRect();
+      const sx = e.clientX, sy = e.clientY, ox = item.x, oy = item.y;
+      el.setPointerCapture(e.pointerId);
+      const move = ev => {
+        item.x = clamp(ox + (ev.clientX - sx) / rect.width, 0, 1 - item.w);
+        item.y = clamp(oy + (ev.clientY - sy) / rect.height, 0, 1 - item.h);
+        place(item);
+      };
+      const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    });
+
+    // resize (keeps aspect ratio)
+    const grip = $('.grip', el);
+    grip.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation(); select(item);
+      const rect = el.parentElement.getBoundingClientRect();
+      const ratio = rect.width / rect.height;
+      const sx = e.clientX, ow = item.w;
+      grip.setPointerCapture(e.pointerId);
+      const move = ev => {
+        let w = ow + (ev.clientX - sx) / rect.width;
+        w = clamp(w, 0.03, 1 - item.x);
+        let h = w * ratio / item.aspect;
+        if (item.y + h > 1) { h = 1 - item.y; w = h * item.aspect / ratio; }
+        item.w = w; item.h = h; place(item);
+      };
+      const up = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); };
+      grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+    });
+    grip.addEventListener('click', e => e.stopPropagation());
+    el.addEventListener('click', e => e.stopPropagation());
+  }
+  function place(item) {
+    const s = item.el.style;
+    s.left = item.x * 100 + '%'; s.top = item.y * 100 + '%';
+    s.width = item.w * 100 + '%'; s.height = item.h * 100 + '%';
+  }
+  function select(item) {
+    if (state.selected && state.selected.el) state.selected.el.classList.remove('selected');
+    state.selected = item;
+    if (item) item.el.classList.add('selected');
+  }
+  function removeItem(item) {
+    item.el.remove();
+    state.items = state.items.filter(i => i !== item);
+    if (state.selected === item) state.selected = null;
+  }
+
+  // ---------- image helpers ----------
+  // Crop a canvas to its visible pixels, with a small margin. Returns {src, aspect}.
+  function trimCanvas(c, pad = 8) {
+    const ctx = c.getContext('2d');
+    const { width: W, height: H } = c;
+    const d = ctx.getImageData(0, 0, W, H).data;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (d[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return null;
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(W - 1, x1 + pad); y1 = Math.min(H - 1, y1 + pad);
+    const out = document.createElement('canvas');
+    out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+    out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    return { src: out.toDataURL('image/png'), aspect: out.width / out.height };
+  }
+  function textAsset(text, font = '600 64px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', color = '#111', ptPerPx = 12 / 64) {
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d');
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(text).width) + 40;
+    c.width = w; c.height = 140;
+    ctx.font = font; ctx.fillStyle = color; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 20, 70);
+    const a = trimCanvas(c, 4);
+    if (!a) return null;
+    // Size so that the text looks about 12 pt high in the PDF.
+    a.widthPt = (a.aspect * 64 * 1.15) * ptPerPx;
+    return a;
+  }
+
+  // ---------- signature dialog ----------
+  const sigDlg = $('#sigDlg');
+  $$('dialog [data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+  let tab = 'draw';
+  $$('.tabs [data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+  function setTab(t) {
+    tab = t;
+    $$('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
+    $$('.pane').forEach(p => p.classList.toggle('on', p.dataset.pane === t));
+    if (t === 'draw') sizePad();
+    if (t === 'type') setTimeout(() => $('#typeName').focus(), 0);
+  }
+
+  $('#btnSign').onclick = () => {
+    const saved = parseSaved();
+    $('#useSaved').classList.toggle('hidden', !saved);
+    sigDlg.showModal();
+    setTab(tab);
+  };
+  function parseSaved() { try { return JSON.parse(store.get(SIG_KEY) || 'null'); } catch { return null; } }
+  $('#useSaved').onclick = () => {
+    const s = parseSaved(); if (!s) return;
+    sigDlg.close(); startPlacing(s, 'Tap the page to put your signature there');
+  };
+
+  // draw pad
+  const pad = $('#pad'); const pctx = pad.getContext('2d');
+  let strokes = [], color = '#111111', drawing = null;
+  function sizePad() {
+    const r = pad.getBoundingClientRect(); if (!r.width) return;
+    const dpr = Math.max(2, window.devicePixelRatio || 1);
+    pad.width = Math.round(r.width * dpr); pad.height = Math.round(r.height * dpr);
+    redrawPad();
+  }
+  function redrawPad() {
+    pctx.clearRect(0, 0, pad.width, pad.height);
+    strokes.forEach(s => drawStroke(pctx, s, pad.width));
+  }
+  function drawStroke(ctx, s, W) {
+    const pts = s.pts; if (!pts.length) return;
+    ctx.strokeStyle = s.color; ctx.fillStyle = s.color;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = W * 0.006;
+    const P = p => [p[0] * W, p[1] * W];
+    if (pts.length === 1) { const [x, y] = P(pts[0]); ctx.beginPath(); ctx.arc(x, y, ctx.lineWidth / 2, 0, 7); ctx.fill(); return; }
+    ctx.beginPath();
+    let [x, y] = P(pts[0]); ctx.moveTo(x, y);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [ax, ay] = P(pts[i]), [bx, by] = P(pts[i + 1]);
+      ctx.quadraticCurveTo(ax, ay, (ax + bx) / 2, (ay + by) / 2);
+    }
+    [x, y] = P(pts[pts.length - 1]); ctx.lineTo(x, y); ctx.stroke();
+  }
+  // Points are stored as fractions of pad width, so a resize keeps the drawing.
+  const padPt = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width]; };
+  pad.addEventListener('pointerdown', e => {
+    e.preventDefault(); pad.setPointerCapture(e.pointerId);
+    drawing = { color, pts: [padPt(e)] }; strokes.push(drawing); redrawPad();
+  });
+  pad.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    evs.forEach(ev => drawing.pts.push(padPt(ev)));
+    redrawPad();
+  });
+  ['pointerup', 'pointercancel'].forEach(t => pad.addEventListener(t, () => drawing = null));
+  $('#padClear').onclick = () => { strokes = []; redrawPad(); };
+  $('#padUndo').onclick = () => { strokes.pop(); redrawPad(); };
+  $$('.swatch').forEach(b => b.onclick = () => {
+    color = b.dataset.color;
+    $$('.swatch').forEach(x => x.setAttribute('aria-pressed', x === b));
+    strokes.forEach(s => s.color = color); redrawPad();
+  });
+  window.addEventListener('resize', () => { if (sigDlg.open && tab === 'draw') sizePad(); });
+
+  // type
+  const FONTS = [
+    '"Segoe Script", "Snell Roundhand", "Brush Script MT", "Apple Chancery", cursive',
+    '"Brush Script MT", "Bradley Hand", "Segoe Print", cursive',
+    '"Lucida Handwriting", "Savoye LET", "Zapfino", cursive',
+    'Georgia, "Times New Roman", serif',
+  ];
+  let fontIdx = 0;
+  const fontList = $('#fontList');
+  FONTS.forEach((f, i) => {
+    const b = document.createElement('button');
+    b.style.fontFamily = f; b.setAttribute('aria-pressed', i === 0);
+    b.onclick = () => { fontIdx = i; $$('button', fontList).forEach((x, j) => x.setAttribute('aria-pressed', j === i)); };
+    fontList.appendChild(b);
+  });
+  const typeName = $('#typeName');
+  const updateFonts = () => $$('button', fontList).forEach(b => b.textContent = typeName.value || 'Your name');
+  typeName.oninput = updateFonts; updateFonts();
+
+  // upload
+  let upAsset = null;
+  $('#upFile').onchange = loadUpload; $('#upClean').onchange = loadUpload;
+  function loadUpload() {
+    const f = $('#upFile').files[0]; if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      const max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
+      if ($('#upClean').checked) {
+        const id = ctx.getImageData(0, 0, c.width, c.height), d = id.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          if (l > 215) d[i + 3] = 0; else if (l > 160) d[i + 3] = Math.round(d[i + 3] * (215 - l) / 55);
+        }
+        ctx.putImageData(id, 0, 0);
+      }
+      upAsset = trimCanvas(c, 4);
+      const pv = $('#upPreview');
+      if (upAsset) { pv.src = upAsset.src; pv.style.display = 'block'; } else pv.style.display = 'none';
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => alert('This image cannot be opened.');
+    img.src = URL.createObjectURL(f);
+  }
+
+  $('#sigUse').onclick = () => {
+    let a = null;
+    if (tab === 'draw') {
+      if (!strokes.length) return alert('Draw your signature first.');
+      const W = 1600, H = Math.round(W * pad.height / pad.width);
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      strokes.forEach(s => drawStroke(c.getContext('2d'), s, W));
+      a = trimCanvas(c, 10);
+    } else if (tab === 'type') {
+      const t = typeName.value.trim(); if (!t) return alert('Type your name first.');
+      a = textAsset(t, `110px ${FONTS[fontIdx]}`, color, 1);
+    } else {
+      if (!upAsset) return alert('Choose an image first.');
+      a = { ...upAsset };
+    }
+    if (!a) return alert('The signature is empty.');
+    // Default size: about 2.2 inches wide, but not too tall.
+    a.widthPt = Math.min(160, 50 * a.aspect);
+    if ($('#remember').checked) store.set(SIG_KEY, JSON.stringify(a)); else store.del(SIG_KEY);
+    sigDlg.close();
+    startPlacing(a, 'Tap the page to put your signature there');
+  };
+
+  // ---------- text / date ----------
+  const textDlg = $('#textDlg');
+  $('#btnText').onclick = () => { $('#textVal').value = ''; textDlg.showModal(); $('#textVal').focus(); };
+  $('#textVal').addEventListener('keydown', e => { if (e.key === 'Enter') $('#textUse').click(); });
+  $('#textUse').onclick = () => {
+    const t = $('#textVal').value.trim(); if (!t) return;
+    const a = textAsset(t); textDlg.close();
+    if (a) startPlacing(a, 'Tap the page to put the text there');
+  };
+  $('#btnDate').onclick = () => {
+    const d = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    const a = textAsset(d); if (a) startPlacing(a, `Tap the page to put the date (${d}) there`);
+  };
+
+  // ---------- save ----------
+  $('#btnSave').onclick = async () => {
+    if (!state.items.length && !confirm('You did not add anything. Download the file as it is?')) return;
+    busy(true);
+    try {
+      const bytes = await buildSignedPdf();
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = state.name.replace(/\.pdf$/i, '') + '-signed.pdf';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      console.error(err); alert('The signed PDF cannot be made: ' + (err && err.message || err));
+    } finally { busy(false); }
+  };
+
+  async function buildSignedPdf() {
+    const doc = await PDFLib.PDFDocument.load(state.bytes.slice());
+    const pages = doc.getPages();
+    const cache = new Map();
+    for (const it of state.items) {
+      let img = cache.get(it.src);
+      if (!img) { img = await doc.embedPng(dataUrlBytes(it.src)); cache.set(it.src, img); }
+      const { vp, page } = state.pages[it.page];
+      // vp is the page as you see it (scale 1, page rotation applied), in PDF points.
+      const left = it.x * vp.width, top = it.y * vp.height;
+      const w = it.w * vp.width, h = it.h * vp.height;
+      const [x, y] = vp.convertToPdfPoint(left, top + h); // bottom-left corner as seen
+      pages[it.page].drawImage(img, { x, y, width: w, height: h, rotate: PDFLib.degrees(page.rotate || 0) });
+    }
+    return doc.save();
+  }
+  function dataUrlBytes(u) {
+    const b = atob(u.split(',')[1]); const a = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+    return a;
+  }
+
+  function busy(on) { $('#busy').classList.toggle('show', on); }
+
+  // Hook for automated tests only.
+  window.__pdfsign = { state, buildSignedPdf };
+})();
+</script>
+</body>
+</html>
